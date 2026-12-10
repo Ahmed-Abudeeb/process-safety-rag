@@ -1,0 +1,14 @@
+# data: PDFs and derived indexes are large and re-creatable
+data/raw/
+data/processed/
+*.part
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ipynb_checkpoints/
+# secrets
+.env
+.streamlit/secrets.toml
