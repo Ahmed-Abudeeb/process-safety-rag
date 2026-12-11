@@ -117,6 +117,8 @@ python scripts/download_corpus.py            # or --max 20 for a quick start
 
 # 3. Parse, chunk (both strategies) and embed; cached per report, ~20 min on 4 CPU cores
 python scripts/build_index.py
+#    Shortcut: skip steps 2-3 by restoring the prebuilt index from the data-cache branch
+#    git fetch origin data-cache --depth 1 && git show origin/data-cache:processed_index.tar.gz | tar -xz -C data
 
 # 4. Retrieval evaluation (no API key needed)
 python scripts/run_eval.py retrieval
