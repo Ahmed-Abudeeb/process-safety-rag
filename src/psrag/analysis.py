@@ -136,3 +136,30 @@ def plot_reports_by_decade_and_sector(meta: pd.DataFrame, out: Path) -> Path:
     fig.savefig(out)
     plt.close(fig)
     return out
+
+
+def plot_retrieval_comparison(metrics: pd.DataFrame, out: Path, metric: str = "evidence_recall@5") -> Path:
+    """Grouped bars: ``metric`` for each retriever, one bar per chunking strategy."""
+    order = ["bm25", "dense", "hybrid", "hybrid_rerank"]
+    labels = {"bm25": "BM25", "dense": "Dense (bge-small)", "hybrid": "Hybrid (RRF)", "hybrid_rerank": "Hybrid + re-rank"}
+    piv = metrics.pivot(index="retrieval", columns="chunking", values=metric).reindex(order)
+    fig, ax = plt.subplots(figsize=(8, 3.6), dpi=160)
+    y = np.arange(len(order))
+    h = 0.36
+    for i, (strat, color, name) in enumerate([("fixed", BLUE, "Fixed 220-word window"), ("structure", ORANGE, "Structure-aware")]):
+        vals = piv[strat].values
+        ax.barh(y + (i - 0.5) * (h + 0.04), vals, height=h, color=color, label=name)
+        for yi, v in zip(y, vals):
+            ax.text(v + 0.01, yi + (i - 0.5) * (h + 0.04), f"{v:.2f}", va="center", fontsize=7.5, color=TEXT2)
+    ax.set_yticks(y, [labels[o] for o in order], fontsize=9, color=TEXT)
+    ax.invert_yaxis()
+    ax.set_xlim(0, 1)
+    ax.set_xlabel(f"Evidence recall@5 (n = {int(metrics.n_questions.iloc[0])} questions)", color=TEXT2, fontsize=9)
+    _style(ax)
+    ax.legend(frameon=False, fontsize=8, loc="upper right")
+    ax.set_title("Gold evidence passage retrieved in the top 5", loc="left", fontsize=12, color=TEXT)
+    fig.text(0.01, 0.005, "Evidence recall = a top-5 chunk contains the reference quote written from the report.", fontsize=6.5, color=TEXT2)
+    fig.tight_layout(rect=(0, 0.03, 1, 1))
+    fig.savefig(out)
+    plt.close(fig)
+    return out
