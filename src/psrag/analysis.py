@@ -23,7 +23,10 @@ TEXT, TEXT2, GRID = "#191919", "#666666", "#e6e6e6"
 SEQ = LinearSegmentedColormap.from_list(
     "seq_blue", ["#ffffff", "#cce3fd", "#84b9f3", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"]
 )
-CAVEAT = "Source: LLM extraction from public CSB reports; categories are model-assigned and unverified."
+CAVEAT = (
+    "Source: categories assigned by a local 3B LLM from 112 CSB reports (exploratory). First root-cause category matched a "
+    "manual check in 11/17 reports; 'other' (41% of reports) not shown."
+)
 
 
 def _style(ax, grid_axis: str = "x") -> None:
@@ -36,7 +39,8 @@ def _style(ax, grid_axis: str = "x") -> None:
 
 
 def _pretty(s: str) -> str:
-    return s.replace("_", " ").replace("process hazard analysis", "process hazard analysis (PHA)").capitalize()
+    out = s.replace("_", " ").capitalize()
+    return out.replace("Process hazard analysis", "Process hazard analysis (PHA)").replace("Management of change", "Management of change (MOC)")
 
 
 def causes_frame(extractions: dict[str, dict]) -> pd.DataFrame:

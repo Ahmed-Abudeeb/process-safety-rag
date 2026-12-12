@@ -49,7 +49,7 @@ def main() -> None:
                     llm, r.title, pages[r.report_id], effort_for(cfg, "extraction"), cfg["extraction"]["max_words"]
                 )
             except Exception as exc:
-                logging.warning("extraction failed for %s: %s", r.report_id, exc)
+                logging.warning("extraction failed for %s: %s", r.report_id, str(exc)[:300].replace("\n", " "))
                 continue
             rec = {"report_id": r.report_id, **fields.model_dump(), "_usage": usage}
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -63,9 +63,9 @@ def main() -> None:
     for r in reports:
         rec = done.get(r.report_id)
         if rec:
-            r.chemicals = "; ".join(rec["chemicals"])
-            r.equipment = "; ".join(rec["equipment_categories"])
-            r.incident_type = "; ".join(rec["incident_types"])
+            r.chemicals = "; ".join(dict.fromkeys(rec["chemicals"]))
+            r.equipment = "; ".join(dict.fromkeys(rec["equipment_categories"]))
+            r.incident_type = "; ".join(dict.fromkeys(rec["incident_types"]))
     write_metadata(reports, cfg.path("metadata_csv"))
 
 

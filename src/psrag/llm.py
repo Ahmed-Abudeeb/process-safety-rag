@@ -173,8 +173,9 @@ class LocalLlamaLLM:
         resp = self._chat(
             system,
             user,
-            min(max_tokens, 2000),
+            min(max_tokens, 1500),
             response_format={"type": "json_object", "schema": schema.model_json_schema()},
+            repeat_penalty=1.1,
         )
         return schema.model_validate_json(resp.text), resp
 

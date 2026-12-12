@@ -49,7 +49,7 @@ CauseCategory = Literal[
 
 class Cause(BaseModel):
     category: CauseCategory
-    description: str = Field(description="One sentence in the report's own terms")
+    description: str = Field(description="One short sentence (max ~30 words) in the report's own terms")
     is_root_cause: bool = Field(description="True if the report presents it as a root/primary cause, False if contributing")
 
 
@@ -59,11 +59,11 @@ class ReportFields(BaseModel):
     facility_name: str
     facility_type: str = Field(description="e.g. petroleum refinery, chemical plant, fertilizer storage, food processing")
     incident_date: str = Field(description="YYYY-MM-DD if stated, else empty string")
-    incident_types: list[IncidentType]
-    chemicals: list[str] = Field(description="Chemicals or materials involved in the release/fire/explosion")
-    equipment_categories: list[EquipmentCategory]
-    equipment_involved: list[str] = Field(description="Specific equipment named in the report")
-    causes: list[Cause] = Field(min_length=1, description="Every root and contributing cause the report states")
+    incident_types: list[IncidentType] = Field(min_length=1, max_length=3)
+    chemicals: list[str] = Field(max_length=8, description="Chemicals or materials involved in the release/fire/explosion")
+    equipment_categories: list[EquipmentCategory] = Field(min_length=1, max_length=4)
+    equipment_involved: list[str] = Field(max_length=8, description="Specific equipment named in the report")
+    causes: list[Cause] = Field(min_length=1, max_length=8, description="Root and contributing causes the report states (most important first)")
     fatalities: int | None = Field(description="Number of deaths, null if not stated")
     injuries: int | None = Field(description="Number of injuries, null if not stated")
     one_sentence_summary: str
