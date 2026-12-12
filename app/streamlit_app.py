@@ -4,8 +4,9 @@ Run::
 
     streamlit run app/streamlit_app.py
 
-Without ``ANTHROPIC_API_KEY`` the app falls back to an *extractive* offline mode
-(quotes the best passages, no LLM) so the retrieval side can still be explored.
+By default answers come from a free local model (Qwen2.5-3B via llama.cpp, see
+``config.yaml``). If the provider is set to ``anthropic`` but no API key is
+available, the app falls back to an *extractive* mode that only quotes passages.
 """
 
 from __future__ import annotations
@@ -76,16 +77,19 @@ def main() -> None:
     st.caption("Ask questions about U.S. Chemical Safety Board investigation reports. Every claim is cited to a report page.")
     st.warning(DISCLAIMER, icon="⚠️")
 
-    have_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
+    cfg = load_config()
+    provider = cfg["llm"]["provider"]
+    can_generate = provider != "anthropic" or bool(os.environ.get("ANTHROPIC_API_KEY"))
     with st.sidebar:
         st.header("Settings")
         mode = st.selectbox("Retrieval", ["hybrid_rerank", "hybrid", "dense", "bm25"], index=0,
                             help="hybrid = BM25 + embeddings fused with RRF; rerank adds a cross-encoder")
         k = st.slider("Passages given to the model", 3, 15, 8)
-        offline = st.toggle("Offline extractive mode (no LLM)", value=not have_key, disabled=not have_key)
-        if not have_key:
+        offline = st.toggle("Extractive mode (quote passages, no LLM)", value=not can_generate, disabled=not can_generate)
+        if provider == "local":
+            st.caption(f"LLM: {cfg['llm']['local']['filename']} running locally on CPU (free, ~40 s per answer).")
+        elif not can_generate:
             st.info("ANTHROPIC_API_KEY not set - running extractive mode.")
-        cfg = load_config()
         meta = read_metadata(cfg.path("metadata_csv"))
         sectors = sorted({m.facility_type for m in meta if m.facility_type})
         pick = st.multiselect("Limit to CSB sector", sectors)
