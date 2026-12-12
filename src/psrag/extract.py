@@ -63,7 +63,7 @@ class ReportFields(BaseModel):
     chemicals: list[str] = Field(description="Chemicals or materials involved in the release/fire/explosion")
     equipment_categories: list[EquipmentCategory]
     equipment_involved: list[str] = Field(description="Specific equipment named in the report")
-    causes: list[Cause]
+    causes: list[Cause] = Field(min_length=1, description="Every root and contributing cause the report states")
     fatalities: int | None = Field(description="Number of deaths, null if not stated")
     injuries: int | None = Field(description="Number of injuries, null if not stated")
     one_sentence_summary: str
@@ -74,32 +74,40 @@ research database. Use only what the excerpt states. Map each cause onto the clo
 category; use "other" rather than forcing a poor fit. Include every cause or finding the report \
 presents as causal or contributing (typically 3-10). Use null/empty values when not stated."""
 
-_KEY_SECTIONS = re.compile(
-    r"executive summary|key (lessons|findings|issues)|causal factors?|root causes?|findings|conclusions?|"
-    r"probable cause|summary of (the )?incident|incident description|safety issues?",
-    re.I,
-)
+_CAUSE_RE = re.compile(r"\b(probable cause|root causes?|causal factors?|cause of the incident|contribut\w+ to the (incident|severity))\b", re.I)
+_ISSUE_RE = re.compile(r"\b(safety issues?|key (lessons|findings)|findings|conclusions?|executive summary)\b", re.I)
+_ACRONYM_RE = re.compile(r"\b(acronyms|abbreviations)\b", re.I)
+
+
+def _page_score(p: Page) -> float:
+    """How likely a page states causes/findings (higher is better)."""
+    if _ACRONYM_RE.search(p.text[:300]):
+        return -1.0
+    return 3.0 * len(_CAUSE_RE.findall(p.text)) + 2.0 * bool(_ISSUE_RE.search(p.text[:500])) + 0.5 * bool(_ISSUE_RE.search(p.text))
 
 
 def select_key_text(pages: list[Page], max_words: int = 24000) -> str:
-    """Pick the pages most likely to state causes: first pages + any page with a key section heading."""
-    chosen: list[Page] = []
-    for p in pages:
-        if p.page <= 12 or _KEY_SECTIONS.search(p.text[:400]) or re.search(r"\bconclusions?\b|\bfindings\b", p.text[:200], re.I):
-            chosen.append(p)
-    out, n = [], 0
-    for p in chosen:
+    """Pick the pages most likely to state causes and findings, up to ``max_words``, in page order.
+
+    Pages are ranked by cause/finding keywords (probable cause, root cause, contributing,
+    safety issues, conclusions, executive summary); acronym lists are skipped.
+    """
+    ranked = sorted((p for p in pages if _page_score(p) > 0), key=lambda p: (-_page_score(p), p.page))
+    chosen, n = [], 0
+    for p in ranked:
         w = len(p.text.split())
         if n + w > max_words:
-            break
-        out.append(f"--- page {p.page} ---\n{p.text}")
+            continue
+        chosen.append(p)
         n += w
-    return "\n\n".join(out)
+    return "\n\n".join(f"--- page {p.page} ---\n{p.text}" for p in sorted(chosen, key=lambda p: p.page))
 
 
-def extract_report(llm: LLM, title: str, pages: list[Page], effort: str | None = "low") -> tuple[ReportFields, dict]:
+def extract_report(
+    llm: LLM, title: str, pages: list[Page], effort: str | None = "low", max_words: int = 24000
+) -> tuple[ReportFields, dict]:
     """Run structured extraction for one report; returns (fields, usage)."""
-    excerpt = select_key_text(pages)
+    excerpt = select_key_text(pages, max_words=max_words)
     user = f"<report_title>{title}</report_title>\n<excerpt>\n{excerpt}\n</excerpt>\n\nExtract the fields."
     fields, resp = llm.complete_json(SYSTEM, user, ReportFields, max_tokens=6000, effort=effort)
     return fields, {"input_tokens": resp.input_tokens, "output_tokens": resp.output_tokens, "model": resp.model}

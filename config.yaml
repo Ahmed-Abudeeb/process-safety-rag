@@ -44,7 +44,13 @@ retrieval:
   rerank_candidates: 30
 
 llm:
-  provider: anthropic               # "anthropic" | "echo" (offline stub for tests)
+  provider: local                   # "local" (free, CPU) | "anthropic" (paid API) | "echo" (offline stub)
+  local:
+    repo_id: Qwen/Qwen2.5-3B-Instruct-GGUF
+    filename: qwen2.5-3b-instruct-q4_k_m.gguf   # 4-bit, ~2 GB, ~40 s per RAG answer on 4 CPU cores
+    n_ctx: 8192
+    n_threads: 4
+  # Used only when provider: anthropic
   generation_model: claude-opus-5-5
   generation_effort: medium
   extraction_model: claude-opus-5-5
@@ -54,6 +60,11 @@ llm:
   max_tokens: 4000
   use_server_fallbacks: true        # opt-in refusal fallback (beta) on the Anthropic API
 
+extraction:
+  max_words: 2200                   # excerpt size per report (exec summary, findings, causes); keeps CPU time ~1 min/report
+
 eval:
+  judge: manual                     # "manual" (NLI faithfulness + human/assistant correctness grades) | "llm" (LLM-as-judge, paid API)
+  nli_model: cross-encoder/nli-deberta-v3-base
   ks: [1, 3, 5, 8, 10]
   manual_sample_size: 12

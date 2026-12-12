@@ -7,7 +7,9 @@ vLLM, another hosted API) only needs one new class with ``complete`` and
 
 Implementations:
 
-* :class:`AnthropicLLM` - Claude via the official ``anthropic`` SDK.
+* :class:`LocalLlamaLLM` - **default**: an open-weights model (Qwen2.5-3B-Instruct,
+  4-bit GGUF) run on CPU with llama.cpp. Free, offline, no data leaves the machine.
+* :class:`AnthropicLLM` - Claude via the official ``anthropic`` SDK (optional, paid).
 * :class:`ExtractiveLLM` - offline, deterministic stand-in that answers by
   quoting the top passages. It makes the app and the tests runnable without an
   API key and doubles as an "extractive" baseline. It never invents text.
@@ -126,6 +128,57 @@ class AnthropicLLM:
         return parsed, wrapped
 
 
+class LocalLlamaLLM:
+    """Open-weights model on CPU via ``llama-cpp-python`` (GGUF, 4-bit quantised).
+
+    * Model weights are fetched once from the Hugging Face Hub and cached.
+    * ``temperature=0`` for reproducible evaluation runs.
+    * :meth:`complete_json` uses llama.cpp's JSON-schema grammar, so the output
+      is *guaranteed* to parse into the Pydantic schema (constrained decoding).
+    * ``effort`` is accepted for interface compatibility and ignored.
+    """
+
+    def __init__(self, repo_id: str, filename: str, n_ctx: int = 8192, n_threads: int | None = None) -> None:
+        from huggingface_hub import hf_hub_download
+        from llama_cpp import Llama
+
+        path = hf_hub_download(repo_id, filename)
+        self.llm = Llama(model_path=path, n_ctx=n_ctx, n_threads=n_threads, verbose=False)
+        self.model = filename.removesuffix(".gguf")
+        self.name = f"local:{self.model}"
+
+    def _chat(self, system: str, user: str, max_tokens: int, **kw) -> LLMResponse:
+        out = self.llm.create_chat_completion(
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            max_tokens=max_tokens,
+            temperature=0.0,
+            **kw,
+        )
+        u = out.get("usage", {})
+        choice = out["choices"][0]
+        return LLMResponse(
+            (choice["message"].get("content") or "").strip(),
+            self.model,
+            u.get("prompt_tokens", 0),
+            u.get("completion_tokens", 0),
+            choice.get("finish_reason") or "",
+        )
+
+    def complete(self, system: str, user: str, *, max_tokens: int = 4000, effort: str | None = None) -> LLMResponse:
+        return self._chat(system, user, min(max_tokens, 1500))
+
+    def complete_json(
+        self, system: str, user: str, schema: type[T], *, max_tokens: int = 4000, effort: str | None = None
+    ) -> tuple[T, LLMResponse]:
+        resp = self._chat(
+            system,
+            user,
+            min(max_tokens, 2000),
+            response_format={"type": "json_object", "schema": schema.model_json_schema()},
+        )
+        return schema.model_validate_json(resp.text), resp
+
+
 class ExtractiveLLM:
     """Offline stand-in: answers by quoting the best-matching sentences of the supplied sources.
 
@@ -161,9 +214,23 @@ def get_llm(cfg, role: str = "generation") -> LLM:
     c = cfg["llm"]
     if c["provider"] == "echo":
         return ExtractiveLLM()
+    if c["provider"] == "local":
+        loc = c["local"]
+        return _local_cached(loc["repo_id"], loc["filename"], loc.get("n_ctx", 8192), loc.get("n_threads"))
     if c["provider"] == "anthropic":
         return AnthropicLLM(c[f"{role}_model"], use_server_fallbacks=c.get("use_server_fallbacks", True))
     raise ValueError(f"unknown llm provider {c['provider']}")
+
+
+_LOCAL: dict[tuple, LocalLlamaLLM] = {}
+
+
+def _local_cached(repo_id: str, filename: str, n_ctx: int, n_threads: int | None) -> LocalLlamaLLM:
+    """One model instance per process (loading weights takes seconds and ~2.5 GB RAM)."""
+    key = (repo_id, filename, n_ctx, n_threads)
+    if key not in _LOCAL:
+        _LOCAL[key] = LocalLlamaLLM(repo_id, filename, n_ctx, n_threads)
+    return _LOCAL[key]
 
 
 def effort_for(cfg, role: str) -> str | None:

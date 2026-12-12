@@ -62,3 +62,10 @@ def test_retrieval_metrics(retriever):
     hits = retriever.search(q.question, k=5, mode="hybrid")
     m = retrieval_metrics(q, hits, [1, 3])
     assert m["report_recall@1"] == 1.0 and m["evidence_recall@3"] == 1.0 and m["evidence_mrr"] > 0
+
+
+def test_clean_claim_strips_markers_and_spacing():
+    from psrag.evaluation import clean_claim
+
+    assert clean_claim("The y-strainer failed [S1].") == "The y-strainer failed."
+    assert clean_claim("HF [S2][S5] was released , then ignited [S3].") == "HF was released, then ignited."

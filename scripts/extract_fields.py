@@ -45,7 +45,9 @@ def main() -> None:
     with open(out_path, "a", encoding="utf-8") as fh:
         for r in tqdm(todo, desc="extract"):
             try:
-                fields, usage = extract_report(llm, r.title, pages[r.report_id], effort_for(cfg, "extraction"))
+                fields, usage = extract_report(
+                    llm, r.title, pages[r.report_id], effort_for(cfg, "extraction"), cfg["extraction"]["max_words"]
+                )
             except Exception as exc:
                 logging.warning("extraction failed for %s: %s", r.report_id, exc)
                 continue

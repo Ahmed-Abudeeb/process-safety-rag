@@ -43,6 +43,7 @@ class EvalQuestion:
     report_ids: list[str]
     evidence: list[str]
     type: str = "factual"
+    revision_note: str = ""
 
 
 def load_questions(path: Path) -> list[EvalQuestion]:
@@ -135,3 +136,97 @@ def judge_closed_book(llm: LLM, q: EvalQuestion, answer_text: str, effort: str |
     )
     j, resp = llm.complete_json(JUDGE_SYSTEM, user, ClosedBookJudgement, max_tokens=3000, effort=effort)
     return j, {"input_tokens": resp.input_tokens, "output_tokens": resp.output_tokens}
+
+
+# ------------------------------------------------------- NLI faithfulness (free, local)
+
+_CITE = re.compile(r"\[(S\d+)\]")
+_ABSTAIN = re.compile(
+    r"do(es)? not (state|contain|mention|provide|specify|include)|not (stated|described|available|provided|specified)"
+    r"|cannot (be )?(determine|answer)|no information",
+    re.I,
+)
+
+
+def clean_claim(sentence: str) -> str:
+    """Remove citation markers and the whitespace they leave (NLI models are sensitive to "failed ." vs "failed.")."""
+    s = _CITE.sub("", sentence)
+    s = re.sub(r"\s+([.,;:!?)])", r"\1", s)
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
+class NLIFaithfulness:
+    """Sentence-level citation faithfulness with an NLI cross-encoder.
+
+    For each sentence of an answer, strip its ``[S#]`` markers and check whether
+    *at least one* of the passages it cites entails it (premise = passage,
+    hypothesis = sentence). Sentences without a citation count as unsupported,
+    unless they are abstentions ("the excerpts do not state ..."). This is the
+    same idea as the claim-level faithfulness metrics in RAGAS / ARES, but uses
+    a small open NLI model instead of an LLM judge.
+    """
+
+    def __init__(self, model_name: str = "cross-encoder/nli-deberta-v3-base") -> None:
+        from sentence_transformers import CrossEncoder
+
+        self.model = CrossEncoder(model_name, device="cpu")
+        id2label = self.model.model.config.id2label
+        self.entail_idx = next(i for i, l in id2label.items() if l.lower().startswith("entail"))
+
+    @staticmethod
+    def _windows(passage: str, size: int = 3) -> list[str]:
+        """Overlapping windows of ``size`` sentences (SummaC-style): keeps premises short enough for the NLI model."""
+        sents = [x for x in re.split(r"(?<=[.!?])\s+", passage) if x.strip()]
+        if len(sents) <= size:
+            return [passage]
+        return [" ".join(sents[i : i + size]) for i in range(0, len(sents) - size + 1)]
+
+    def sentence_supported(self, sentence: str, passages: list[str]) -> tuple[bool, float]:
+        """True if any window of any cited passage entails the claim (entailment is the top label)."""
+        hyp = clean_claim(sentence)
+        premises = [w for p in passages for w in self._windows(p)]
+        if not premises:
+            return False, 0.0
+        import numpy as np
+
+        logits = np.asarray(self.model.predict([(w, hyp) for w in premises], batch_size=32)).reshape(len(premises), -1)
+        probs = np.exp(logits - logits.max(1, keepdims=True))
+        probs /= probs.sum(1, keepdims=True)
+        best = int(probs[:, self.entail_idx].argmax())
+        return bool(probs[best].argmax() == self.entail_idx), float(probs[best, self.entail_idx])
+
+    def score_answer(self, answer: str, cited_passages: dict[str, str]) -> dict:
+        """Per-sentence verdicts, scored two ways.
+
+        * **strict** - a sentence is checked only against the passages cited *in that sentence*.
+        * **lenient** - an uncited sentence inherits the citations of the next cited sentence in
+          the same paragraph (small models often cite once at the end of a paragraph).
+        Abstention sentences ("the excerpts do not state ...") are not counted as claims.
+        """
+        from .rag import split_sentences
+
+        rows = []
+        for para in re.split(r"\n\s*\n|\n(?=[-*•\d])", answer):
+            sents = [x for x in split_sentences(para) if not (_ABSTAIN.search(x) and not _CITE.search(x))]
+            inherited: list[str] = []
+            for sent in reversed(sents):  # walk backwards so earlier sentences inherit later markers
+                own = _CITE.findall(sent)
+                if own:
+                    inherited = own
+                markers = own or inherited
+                passages = [cited_passages[m] for m in markers if m in cited_passages]
+                ok, p = self.sentence_supported(sent, passages) if passages else (False, 0.0)
+                rows.append({"sentence": sent, "markers": own, "inherited": not own and bool(markers),
+                             "supported": ok, "p_entail": round(p, 3)})
+        rows.reverse()
+        n = len(rows)
+        strict = sum(r["supported"] and not r["inherited"] for r in rows)
+        lenient = sum(r["supported"] for r in rows)
+        return {
+            "n_claims": n,
+            "n_supported_strict": strict,
+            "n_supported": lenient,
+            "faithfulness_strict": (strict / n) if n else None,
+            "faithfulness": (lenient / n) if n else None,
+            "sentences": rows,
+        }

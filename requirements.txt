@@ -10,7 +10,9 @@ numpy==2.5.5
 pandas==3.1.2
 matplotlib==3.11.2
 tabulate==0.10.0
-anthropic==2.20.0
+llama-cpp-python==0.3.16      # free local LLM (default); builds from source, needs a C compiler
+huggingface_hub==2.7.0
+anthropic==2.20.0             # optional: Claude API provider
 pydantic==2.14.4
 streamlit==1.68.0
 requests==2.34.2
